@@ -10,10 +10,10 @@ function rateLimit(key, limit = 8, windowMs = 60000) {
 }
 function hashCode(code) { return crypto.createHash("sha256").update(code.trim().toUpperCase()).digest("hex"); }
 function makeCode() { return crypto.randomBytes(24).toString("base64url").toUpperCase(); }
-function validAssetId(value) { return /^\\d{1,15}$/.test(String(value)) && BigInt(value) > 0n; }
+function validAssetId(value) { return /^\d{1,15}$/.test(String(value)) && BigInt(value) > 0n; }
 function validImageUrl(value) {
   try { const url = new URL(value); return url.protocol === "https:" && !url.username && !url.password; }
   catch { return false; }
 }
-function cleanText(value, max) { return String(value ?? "").replace(/[\\u0000-\\u001f\\u007f]/g, "").trim().slice(0, max); }
+function cleanText(value, max) { return String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, max); }
 module.exports = { rateLimit, hashCode, makeCode, validAssetId, validImageUrl, cleanText };
