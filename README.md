@@ -15,7 +15,7 @@ Crystal Designs is a Discord-first marketplace bot for **Roblox classic shirts**
 
 ## Purchase verification — important
 
-Roblox ownership is **not** proof that a buyer purchased through a particular seller. Crystal-V2 does not claim to automatically verify Roblox purchases. An order remains pending until a trusted verification integration is configured, or an authorized server administrator records a clearly labelled **manual verification** after checking evidence outside the bot. Manual verification is audited and is not represented as automatic Roblox verification.
+Roblox ownership is **not** proof that a buyer purchased through a particular seller. Crystal-V2 does not claim to automatically verify Roblox purchases. An order remains pending unless an authorized server administrator records a clearly labelled **manual verification** after checking evidence outside the bot. No trusted Roblox transaction adapter is included in this version. Manual verification is audited and is not represented as automatic Roblox verification.
 
 No review can be submitted for a pending order. Use manual verification only after independently confirming the transaction.
 
