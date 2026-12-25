@@ -25,7 +25,7 @@ const Order = mongoose.model("Order", new Schema({
   status: { type: String, enum: ["pending", "verified"], default: "pending" },
   verificationSource: { type: String, enum: ["none", "admin_manual", "trusted_provider"], default: "none" },
   verifiedBy: String, verifiedAt: Date, note: { type: String, maxlength: 300, default: "" }
-}, opts).index({ guildId: 1, productId: 1, buyerId: 1 }));
+}, opts).index({ guildId: 1, productId: 1, buyerId: 1 }, { unique: true }));
 
 const Review = mongoose.model("Review", new Schema({
   guildId: { type: String, required: true, index: true },
