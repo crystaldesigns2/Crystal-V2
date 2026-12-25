@@ -165,7 +165,13 @@ async function handle(interaction) {
       const p = await getProduct(guildId, id);
       if (!p) return interaction.editReply({ content: "Active product not found." });
       let order = await Order.findOne({ guildId, productId: p._id, buyerId: interaction.user.id });
-      if (!order) order = await Order.create({ guildId, productId: p._id, buyerId: interaction.user.id });
+      if (!order) {
+        try { order = await Order.create({ guildId, productId: p._id, buyerId: interaction.user.id }); }
+        catch (e) {
+          if (e.code !== 11000) throw e;
+          order = await Order.findOne({ guildId, productId: p._id, buyerId: interaction.user.id });
+        }
+      }
       await event(guildId, "order_submitted", interaction.user.id, p._id);
       return interaction.editReply({ content: "Order recorded as **" + order.status + "**. This is not purchase verification. Roblox ownership alone cannot prove a transaction. A staff member must independently verify the purchase before a review is unlocked. Order ID: " + order._id });
     }
@@ -179,12 +185,17 @@ async function handle(interaction) {
     if (sub === "manual_verify") {
       if (!isStaff(interaction)) return interaction.editReply({ content: "You need Manage Server to verify an order." });
       if (!productIdValid(id)) return interaction.editReply({ content: "Invalid order ID." });
-      const order = await Order.findOne({ _id: id, guildId });
-      if (!order) return interaction.editReply({ content: "Order not found." });
-      if (order.status === "verified") return interaction.editReply({ content: "This order is already verified." });
       const note = cleanText(interaction.options.getString("note", true), 300);
-      order.status = "verified"; order.verificationSource = "admin_manual"; order.verifiedBy = interaction.user.id; order.verifiedAt = new Date(); order.note = note;
-      await order.save();
+      const order = await Order.findOneAndUpdate(
+        { _id: id, guildId, status: "pending" },
+        { $set: { status: "verified", verificationSource: "admin_manual", verifiedBy: interaction.user.id, verifiedAt: new Date(), note } },
+        { new: true }
+      );
+      if (!order) {
+        const existing = await Order.findOne({ _id: id, guildId });
+        if (!existing) return interaction.editReply({ content: "Order not found." });
+        return interaction.editReply({ content: "This order is already verified." });
+      }
       await event(guildId, "order_verified", interaction.user.id, order.productId, { source: "admin_manual" });
       await audit(guildId, interaction.user.id, "order_manual_verified", id, { buyerId: order.buyerId, note });
       return interaction.editReply({ content: "Order marked **manually verified**. This is an administrator attestation, not automated Roblox verification." });
@@ -209,8 +220,15 @@ async function handle(interaction) {
       .setDescription(reviewText || "No written comment.")
       .addFields({ name: "Product", value: p.name, inline: true }, { name: "Rating", value: "⭐".repeat(rating) + " (" + rating + "/5)", inline: true }, { name: "Buyer", value: "<@" + interaction.user.id + ">", inline: true })
       .setFooter({ text: "Purchase verification: " + order.verificationSource });
-    const msg = await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
-    review.messageId = msg.id; await review.save();
+    let msg;
+    try {
+      msg = await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
+      review.messageId = msg.id;
+      await review.save();
+    } catch (error) {
+      await Review.deleteOne({ _id: review._id, guildId }).catch(() => {});
+      throw error;
+    }
     await event(guildId, "review_submitted", interaction.user.id, p._id);
     return interaction.editReply({ content: "Thanks — your review has been posted." });
   }
