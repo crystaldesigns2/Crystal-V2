@@ -1,0 +1,14 @@
+{
+  "name": "crystal-v2",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Crystal Designs Discord-first Roblox classic shirt marketplace",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "deploy": "node src/deploy-commands.js",
+    "check": "node --check src/index.js && node --check src/commands.js && node --check src/models.js && node --check src/security.js && node --check src/config.js && node --check src/deploy-commands.js"
+  },
+  "engines": { "node": ">=20.11.0" },
+  "dependencies": { "discord.js": "^14.19.3", "dotenv": "^16.4.7", "mongoose": "^8.12.1" }
+}
