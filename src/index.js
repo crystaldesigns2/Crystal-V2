@@ -2,7 +2,7 @@ require("dotenv").config();
 const mongoose = require("mongoose");
 const { Client, GatewayIntentBits, Events } = require("discord.js");
 const { loadConfig } = require("./config");
-const { handle } = require("./commands");
+const { handle, handleButton } = require("./commands");
 
 async function main() {
   const config = loadConfig();
@@ -15,9 +15,10 @@ async function main() {
   });
 
   client.on(Events.InteractionCreate, async (interaction) => {
-    if (!interaction.isChatInputCommand()) return;
+    if (!interaction.isChatInputCommand() && !interaction.isButton()) return;
     try {
-      await handle(interaction);
+      if (interaction.isButton()) await handleButton(interaction);
+      else await handle(interaction);
     } catch (error) {
       // Do not log interaction option values, credentials, or redemption codes.
       console.error("[command-error]", {
