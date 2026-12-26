@@ -4,7 +4,7 @@ const {
 } = require("discord.js");
 const {
   Product, GuildConfig, Order, Review, AnalyticsEvent, PremiumGrant,
-  RedeemCode, AuditLog
+  RedeemCode, AuditLog, Wishlist
 } = require("./models");
 const { rateLimit, hashCode, makeCode, validAssetId, validImageUrl, cleanText } = require("./security");
 
@@ -23,8 +23,27 @@ const commands = [
       .addStringOption(o => o.setName("description").setDescription("Description").setMaxLength(900)))
     .addSubcommand(s => s.setName("list").setDescription("List active products"))
     .addSubcommand(s => s.setName("archive").setDescription("Archive a product")
-      .addStringOption(o => o.setName("product_id").setDescription("Product ID").setRequired(true))),
-  new SlashCommandBuilder().setName("shop").setDescription("Browse active Crystal Designs shirts"),
+      .addStringOption(o => o.setName("product_id").setDescription("Product ID").setRequired(true)))
+    .addSubcommand(s => s.setName("edit").setDescription("Edit a listing")
+      .addStringOption(o => o.setName("product_id").setDescription("Product ID").setRequired(true))
+      .addStringOption(o => o.setName("name").setDescription("New name").setMaxLength(90))
+      .addIntegerOption(o => o.setName("price").setDescription("New Robux price").setMinValue(1).setMaxValue(100000000))
+      .addStringOption(o => o.setName("description").setDescription("New description").setMaxLength(900)))
+    .addSubcommand(s => s.setName("feature").setDescription("Feature or unfeature a listing")
+      .addStringOption(o => o.setName("product_id").setDescription("Product ID").setRequired(true))
+      .addBooleanOption(o => o.setName("enabled").setDescription("Whether it should be featured").setRequired(true))),
+  new SlashCommandBuilder().setName("shop").setDescription("Browse active Crystal Designs shirts")
+    .addStringOption(o => o.setName("search").setDescription("Search shirt names and descriptions").setMaxLength(60))
+    .addStringOption(o => o.setName("sort").setDescription("How to sort the catalogue")
+      .addChoices({ name: "Newest", value: "newest" }, { name: "Price: low to high", value: "price_low" }, { name: "Price: high to low", value: "price_high" }, { name: "Featured first", value: "featured" })),
+  new SlashCommandBuilder().setName("wishlist").setDescription("Manage your saved shirts")
+    .addSubcommand(s => s.setName("add").setDescription("Save a shirt")
+      .addStringOption(o => o.setName("product_id").setDescription("Product ID").setRequired(true)))
+    .addSubcommand(s => s.setName("remove").setDescription("Remove a saved shirt")
+      .addStringOption(o => o.setName("product_id").setDescription("Product ID").setRequired(true)))
+    .addSubcommand(s => s.setName("list").setDescription("View your saved shirts")),
+  new SlashCommandBuilder().setName("leaderboard").setDescription("View top shirts by verified orders")
+    .addIntegerOption(o => o.setName("limit").setDescription("Number of products (1-10)").setMinValue(1).setMaxValue(10)),
   new SlashCommandBuilder().setName("publish").setDescription("Publish a product to the configured Forum")
     .addStringOption(o => o.setName("product_id").setDescription("Product ID").setRequired(true)),
   new SlashCommandBuilder().setName("order").setDescription("Submit and check purchase orders")
@@ -136,6 +155,25 @@ async function handle(interaction) {
       const lines = products.map(p => "**" + p.name + "** — " + p.price.toLocaleString("en-US") + " Robux\nID: " + p._id);
       return interaction.editReply({ content: lines.join("\n\n").slice(0, 1900) });
     }
+    if (sub === "edit" || sub === "feature") {
+      if (!isStaff(interaction)) return interaction.editReply({ content: "You need Manage Server to edit listings." });
+      const id = interaction.options.getString("product_id", true);
+      const p = await getProduct(guildId, id, false);
+      if (!p) return interaction.editReply({ content: "Product not found." });
+      if (sub === "feature") p.featured = interaction.options.getBoolean("enabled", true);
+      else {
+        const name = interaction.options.getString("name");
+        const price = interaction.options.getInteger("price");
+        const description = interaction.options.getString("description");
+        if (name !== null) p.name = cleanText(name, 90);
+        if (price !== null) p.price = price;
+        if (description !== null) p.description = cleanText(description, 900);
+        if (name === null && price === null && description === null) return interaction.editReply({ content: "Supply at least one field to change." });
+      }
+      await p.save();
+      await audit(guildId, interaction.user.id, sub === "feature" ? "product_feature_toggled" : "product_edited", id);
+      return interaction.editReply({ content: sub === "feature" ? (p.featured ? "Product featured in the shop." : "Product removed from featured listings.") : "Product updated.", embeds: [shirtEmbed(p)], components: [productButtons(p)] });
+    }
     if (sub === "archive") {
       if (!isStaff(interaction)) return interaction.editReply({ content: "You need Manage Server to archive products." });
       const id = interaction.options.getString("product_id", true);
@@ -147,10 +185,52 @@ async function handle(interaction) {
   }
 
   if (root === "shop") {
-    const products = await Product.find({ guildId, active: true }).sort({ createdAt: -1 }).limit(8);
-    await event(guildId, "catalog_request", interaction.user.id);
+    const search = interaction.options.getString("search");
+    const sort = interaction.options.getString("sort") || "featured";
+    const filter = { guildId, active: true };
+    if (search) {
+      const safeSearch = search.replace(/[^a-z0-9 _-]/gi, "").trim();
+      if (safeSearch) filter.$or = [{ name: { $regex: safeSearch, $options: "i" } }, { description: { $regex: safeSearch, $options: "i" } }];
+    }
+    const sortSpec = sort === "price_low" ? { price: 1, createdAt: -1 } : sort === "price_high" ? { price: -1, createdAt: -1 } : sort === "newest" ? { createdAt: -1 } : { featured: -1, createdAt: -1 };
+    const products = await Product.find(filter).sort(sortSpec).limit(5);
+    await event(guildId, "catalog_request", interaction.user.id, undefined, { search: Boolean(search), sort });
     if (!products.length) return interaction.editReply({ content: "The shop is empty for now." });
-    return interaction.editReply({ content: "Browse our active classic shirts:", embeds: products.slice(0, 5).map(shirtEmbed), components: products.slice(0, 5).map(productButtons) });
+    return interaction.editReply({ content: search ? "Search results for **" + cleanText(search, 60) + "**:" : "Browse our active classic shirts:", embeds: products.map(shirtEmbed), components: products.map(productButtons) });
+  }
+
+  if (root === "wishlist") {
+    const sub = interaction.options.getSubcommand();
+    if (sub === "list") {
+      const saved = await Wishlist.find({ guildId, userId: interaction.user.id }).sort({ createdAt: -1 }).limit(10).populate("productId");
+      const valid = saved.filter(x => x.productId && x.productId.active);
+      if (!valid.length) return interaction.editReply({ content: "Your wishlist is empty. Save a shirt with /wishlist add." });
+      return interaction.editReply({ content: valid.map((x, i) => (i + 1) + ". **" + x.productId.name + "** — " + x.productId.price.toLocaleString("en-US") + " Robux\nID: " + x.productId._id).join("\n\n").slice(0, 1900) });
+    }
+    const id = interaction.options.getString("product_id", true);
+    const p = await getProduct(guildId, id, sub === "add");
+    if (!p) return interaction.editReply({ content: "Active product not found." });
+    if (sub === "add") {
+      try { await Wishlist.create({ guildId, userId: interaction.user.id, productId: p._id }); }
+      catch (e) { if (e.code === 11000) return interaction.editReply({ content: "That shirt is already on your wishlist." }); throw e; }
+      await audit(guildId, interaction.user.id, "wishlist_added", id);
+      return interaction.editReply({ content: "Saved **" + p.name + "** to your wishlist." });
+    }
+    const removed = await Wishlist.deleteOne({ guildId, userId: interaction.user.id, productId: p._id });
+    return interaction.editReply({ content: removed.deletedCount ? "Removed **" + p.name + "** from your wishlist." : "That shirt wasn't on your wishlist." });
+  }
+
+  if (root === "leaderboard") {
+    const limit = interaction.options.getInteger("limit") || 5;
+    const rows = await Order.aggregate([
+      { $match: { guildId, status: "verified" } },
+      { $group: { _id: "$productId", verifiedOrders: { $sum: 1 } } },
+      { $sort: { verifiedOrders: -1 } }, { $limit: limit },
+      { $lookup: { from: "products", localField: "_id", foreignField: "_id", as: "product" } },
+      { $unwind: "$product" }, { $match: { "product.active": true } }
+    ]);
+    if (!rows.length) return interaction.editReply({ content: "No verified orders yet — the leaderboard will appear once sales are independently verified." });
+    return interaction.editReply({ content: "**Crystal Designs — Top Shirts**\n" + rows.map((x, i) => (i + 1) + ". **" + x.product.name + "** — " + x.verifiedOrders + " verified order(s)").join("\n") + "\n\nBased on bot-recorded verified orders, not Roblox sales data." });
   }
 
   if (root === "publish") {
