@@ -10,6 +10,7 @@ const Product = mongoose.model("Product", new Schema({
   price: { type: Number, required: true, min: 1 },
   imageUrl: { type: String, required: true },
   active: { type: Boolean, default: true },
+  featured: { type: Boolean, default: false },
   createdBy: { type: String, required: true }
 }, opts).index({ guildId: 1, assetId: 1 }, { unique: true }));
 
@@ -56,10 +57,16 @@ const RedeemCode = mongoose.model("RedeemCode", new Schema({
   redeemedBy: String, redeemedAt: Date
 }, opts));
 
+const Wishlist = mongoose.model("Wishlist", new Schema({
+  guildId: { type: String, required: true, index: true },
+  userId: { type: String, required: true },
+  productId: { type: Schema.Types.ObjectId, ref: "Product", required: true }
+}, opts).index({ guildId: 1, userId: 1, productId: 1 }, { unique: true }));
+
 const AuditLog = mongoose.model("AuditLog", new Schema({
   guildId: { type: String, required: true, index: true },
   actorId: { type: String, required: true }, action: { type: String, required: true },
   targetId: String, details: { type: Schema.Types.Mixed, default: {} }
 }, opts));
 
-module.exports = { Product, GuildConfig, Order, Review, AnalyticsEvent, PremiumGrant, RedeemCode, AuditLog };
+module.exports = { Product, GuildConfig, Order, Review, AnalyticsEvent, PremiumGrant, RedeemCode, AuditLog, Wishlist };
