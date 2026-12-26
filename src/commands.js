@@ -314,4 +314,5 @@ async function handleButton(interaction) {
     content: "Your order request for **" + product.name + "** has been recorded.\nOrder ID: " + order._id + "\n\n**Status: Pending verification.** This button cannot confirm a Roblox purchase automatically. A server administrator must independently check the transaction and use /order manual_verify before you can review."
   });
 }
-\nmodule.exports = { commands, handle, handleButton };
+
+module.exports = { commands, handle, handleButton };
