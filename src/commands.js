@@ -44,6 +44,7 @@ const commands = [
     .addSubcommand(s => s.setName("list").setDescription("View your saved shirts")),
   new SlashCommandBuilder().setName("leaderboard").setDescription("View top shirts by verified orders")
     .addIntegerOption(o => o.setName("limit").setDescription("Number of products (1-10)").setMinValue(1).setMaxValue(10)),
+  new SlashCommandBuilder().setName("dashboard").setDescription("Open your private customer dashboard"),
   new SlashCommandBuilder().setName("publish").setDescription("Publish a product to the configured Forum")
     .addStringOption(o => o.setName("product_id").setDescription("Product ID").setRequired(true)),
   new SlashCommandBuilder().setName("order").setDescription("Submit and check purchase orders")
@@ -59,6 +60,7 @@ const commands = [
     .addIntegerOption(o => o.setName("rating").setDescription("Rating from 1 to 5").setMinValue(1).setMaxValue(5).setRequired(true))
     .addStringOption(o => o.setName("text").setDescription("Your review").setMaxLength(700)),
   new SlashCommandBuilder().setName("analytics").setDescription("View marketplace analytics")
+    .addSubcommand(s => s.setName("panel").setDescription("Open the staff analytics dashboard"))
     .addSubcommand(s => s.setName("overview").setDescription("Guild-wide event totals"))
     .addSubcommand(s => s.setName("product").setDescription("Product-specific event totals")
       .addStringOption(o => o.setName("product_id").setDescription("Product ID").setRequired(true))),
@@ -220,6 +222,39 @@ async function handle(interaction) {
     return interaction.editReply({ content: removed.deletedCount ? "Removed **" + p.name + "** from your wishlist." : "That shirt wasn't on your wishlist." });
   }
 
+  if (root === "dashboard") {
+    const userId = interaction.user.id;
+    const [totalOrders, verifiedOrders, pendingOrders, wishlistCount, reviewCount, recentOrders] = await Promise.all([
+      Order.countDocuments({ guildId, buyerId: userId }),
+      Order.countDocuments({ guildId, buyerId: userId, status: "verified" }),
+      Order.countDocuments({ guildId, buyerId: userId, status: "pending" }),
+      Wishlist.countDocuments({ guildId, userId }),
+      Review.countDocuments({ guildId, buyerId: userId }),
+      Order.find({ guildId, buyerId: userId }).sort({ updatedAt: -1 }).limit(5).populate("productId")
+    ]);
+    const recent = recentOrders.length
+      ? recentOrders.map(o => {
+          const name = o.productId?.name || "Archived product";
+          const status = o.status === "verified" ? "Verified" : "Pending";
+          return "**" + cleanText(name, 80) + "** — " + status;
+        }).join("\\n")
+      : "No orders yet. Browse the catalogue with /shop.";
+    const embed = new EmbedBuilder().setColor(0x7c5cff)
+      .setTitle("Crystal Designs • Customer Dashboard")
+      .setDescription("Your private marketplace activity overview.")
+      .addFields(
+        { name: "Orders", value: String(totalOrders), inline: true },
+        { name: "Verified", value: String(verifiedOrders), inline: true },
+        { name: "Pending", value: String(pendingOrders), inline: true },
+        { name: "Wishlist", value: String(wishlistCount), inline: true },
+        { name: "Reviews", value: String(reviewCount), inline: true },
+        { name: "Recent orders", value: recent.slice(0, 1024), inline: false }
+      )
+      .setFooter({ text: "Order verification is staff-recorded; Roblox ownership alone is not proof of purchase." })
+      .setTimestamp(new Date());
+    return interaction.editReply({ embeds: [embed], ephemeral: true });
+  }
+
   if (root === "leaderboard") {
     const limit = interaction.options.getInteger("limit") || 5;
     const rows = await Order.aggregate([
@@ -318,6 +353,56 @@ async function handle(interaction) {
     }
     await event(guildId, "review_submitted", interaction.user.id, p._id);
     return interaction.editReply({ content: "Thanks — your review has been posted." });
+  }
+
+  if (root === "analytics" && sub === "panel") {
+    if (!isStaff(interaction)) return interaction.editReply({ content: "You need Manage Server to view the analytics panel." });
+    const [totalOrders, verifiedOrders, pendingOrders, activeProducts, totalReviews, eventCounts, topProducts, recentEvents] = await Promise.all([
+      Order.countDocuments({ guildId }),
+      Order.countDocuments({ guildId, status: "verified" }),
+      Order.countDocuments({ guildId, status: "pending" }),
+      Product.countDocuments({ guildId, active: true }),
+      Review.countDocuments({ guildId }),
+      AnalyticsEvent.aggregate([
+        { $match: { guildId, createdAt: { $gte: new Date(Date.now() - 30 * 86400000) } } },
+        { $group: { _id: "$type", count: { $sum: 1 } } }
+      ]),
+      Order.aggregate([
+        { $match: { guildId, status: "verified" } },
+        { $group: { _id: "$productId", verifiedOrders: { $sum: 1 } } },
+        { $sort: { verifiedOrders: -1 } }, { $limit: 5 },
+        { $lookup: { from: "products", localField: "_id", foreignField: "_id", as: "product" } },
+        { $unwind: "$product" }
+      ]),
+      AnalyticsEvent.find({ guildId }).sort({ createdAt: -1 }).limit(5).lean()
+    ]);
+    const count = type => eventCounts.find(x => x._id === type)?.count || 0;
+    const topLines = topProducts.length
+      ? topProducts.map((x, i) => (i + 1) + ". " + cleanText(x.product.name, 70) + " — " + x.verifiedOrders).join("\\n")
+      : "No verified orders recorded yet.";
+    const activityLabels = { catalog_request: "Shop opened", order_submitted: "Order submitted", order_verified: "Order verified", review_submitted: "Review posted", forum_published: "Listing published" };
+    const activity = recentEvents.length
+      ? recentEvents.map(x => (activityLabels[x.type] || "Marketplace event") + " • <t:" + Math.floor(new Date(x.createdAt).getTime() / 1000) + ":R>").join("\\n")
+      : "No recent events.";
+    const embed = new EmbedBuilder().setColor(0x7c5cff)
+      .setTitle("Crystal Designs • Staff Analytics")
+      .setDescription("Marketplace performance overview. Event metrics cover the last 30 days; order and product totals are all-time.")
+      .addFields(
+        { name: "Total orders", value: String(totalOrders), inline: true },
+        { name: "Verified orders", value: String(verifiedOrders), inline: true },
+        { name: "Pending orders", value: String(pendingOrders), inline: true },
+        { name: "Active products", value: String(activeProducts), inline: true },
+        { name: "Reviews", value: String(totalReviews), inline: true },
+        { name: "30-day shop opens", value: String(count("catalog_request")), inline: true },
+        { name: "30-day order submissions", value: String(count("order_submitted")), inline: true },
+        { name: "30-day verified events", value: String(count("order_verified")), inline: true },
+        { name: "30-day reviews", value: String(count("review_submitted")), inline: true },
+        { name: "Top products • verified orders", value: topLines.slice(0, 1024), inline: false },
+        { name: "Recent activity", value: activity.slice(0, 1024), inline: false }
+      )
+      .setFooter({ text: "Bot-observed data only • Not Roblox impressions, clicks, transactions or revenue." })
+      .setTimestamp(new Date());
+    return interaction.editReply({ embeds: [embed], ephemeral: true });
   }
 
   if (root === "analytics") {
