@@ -81,10 +81,17 @@ function shirtEmbed(product) {
     .setURL("https://www.roblox.com/catalog/" + product.assetId)
     .setFooter({ text: "Crystal Designs • Classic Shirts" });
 }
-function robloxButton(product) {
-  return new ActionRowBuilder().addComponents(new ButtonBuilder()
-    .setLabel("View on Roblox").setStyle(ButtonStyle.Link)
-    .setURL("https://www.roblox.com/catalog/" + product.assetId));
+function productButtons(product) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setLabel("Order")
+      .setStyle(ButtonStyle.Link)
+      .setURL("https://www.roblox.com/catalog/" + product.assetId),
+    new ButtonBuilder()
+      .setCustomId("crystal:verify:" + product._id)
+      .setLabel("Verify")
+      .setStyle(ButtonStyle.Primary)
+  );
 }
 async function handle(interaction) {
   if (!interaction.inGuild()) return interaction.reply({ content: "Use this command inside a server." });
@@ -117,7 +124,7 @@ async function handle(interaction) {
       try {
         const p = await Product.create({ guildId, name, assetId, price, imageUrl, description: cleanText(interaction.options.getString("description") || "", 900), createdBy: interaction.user.id });
         await audit(guildId, interaction.user.id, "product_created", String(p._id), { assetId, price });
-        return interaction.editReply({ content: "Product added. ID: " + p._id, embeds: [shirtEmbed(p)], components: [robloxButton(p)] });
+        return interaction.editReply({ content: "Product added. ID: " + p._id, embeds: [shirtEmbed(p)], components: [productButtons(p)] });
       } catch (e) {
         if (e.code === 11000) return interaction.editReply({ content: "That Roblox asset ID is already listed in this server." });
         throw e;
@@ -143,7 +150,7 @@ async function handle(interaction) {
     const products = await Product.find({ guildId, active: true }).sort({ createdAt: -1 }).limit(8);
     await event(guildId, "catalog_request", interaction.user.id);
     if (!products.length) return interaction.editReply({ content: "The shop is empty for now." });
-    return interaction.editReply({ content: "Browse our active classic shirts:", embeds: products.slice(0, 5).map(shirtEmbed), components: products.slice(0, 5).map(robloxButton) });
+    return interaction.editReply({ content: "Browse our active classic shirts:", embeds: products.slice(0, 5).map(shirtEmbed), components: products.slice(0, 5).map(productButtons) });
   }
 
   if (root === "publish") {
@@ -153,7 +160,7 @@ async function handle(interaction) {
     const cfg = await GuildConfig.findOne({ guildId });
     const forum = cfg?.forumChannelId ? await interaction.guild.channels.fetch(cfg.forumChannelId).catch(() => null) : null;
     if (!forum || forum.type !== ChannelType.GuildForum) return interaction.editReply({ content: "Set a valid Forum channel first with /setup forum_channel." });
-    const thread = await forum.threads.create({ name: p.name.slice(0, 100), message: { embeds: [shirtEmbed(p)], components: [robloxButton(p)], allowedMentions: { parse: [] } }, reason: "Crystal Designs product publication" });
+    const thread = await forum.threads.create({ name: p.name.slice(0, 100), message: { embeds: [shirtEmbed(p)], components: [productButtons(p)], allowedMentions: { parse: [] } }, reason: "Crystal Designs product publication" });
     await event(guildId, "forum_published", interaction.user.id, p._id);
     await audit(guildId, interaction.user.id, "forum_published", String(p._id), { threadId: thread.id });
     return interaction.editReply({ content: "Published **" + p.name + "**: " + thread.url });
@@ -279,4 +286,32 @@ async function handle(interaction) {
     return interaction.editReply({ content: "Code accepted — premium is now active for you in this server." });
   }
 }
-module.exports = { commands, handle };
+
+async function handleButton(interaction) {
+  if (!interaction.inGuild()) return interaction.reply({ content: "Use this button inside a server.", ephemeral: true });
+  const match = /^crystal:verify:([a-f0-9]{24})$/i.exec(interaction.customId);
+  if (!match) return;
+  await interaction.deferReply({ ephemeral: true });
+  const guildId = interaction.guildId;
+  if (!rateLimit(guildId + ":" + interaction.user.id + ":verify", 5, 60000))
+    return interaction.editReply({ content: "Please wait before trying to verify another order." });
+  const product = await getProduct(guildId, match[1]);
+  if (!product) return interaction.editReply({ content: "This shirt is no longer available." });
+  let order = await Order.findOne({ guildId, productId: product._id, buyerId: interaction.user.id });
+  if (!order) {
+    try {
+      order = await Order.create({ guildId, productId: product._id, buyerId: interaction.user.id });
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      order = await Order.findOne({ guildId, productId: product._id, buyerId: interaction.user.id });
+    }
+  }
+  if (order.status === "verified") {
+    return interaction.editReply({ content: "Your order is already verified (" + order.verificationSource + "). You can now use /review for this shirt." });
+  }
+  await event(guildId, "order_submitted", interaction.user.id, product._id, { source: "listing_verify_button" });
+  return interaction.editReply({
+    content: "Your order request for **" + product.name + "** has been recorded.\nOrder ID: " + order._id + "\n\n**Status: Pending verification.** This button cannot confirm a Roblox purchase automatically. A server administrator must independently check the transaction and use /order manual_verify before you can review."
+  });
+}
+\nmodule.exports = { commands, handle, handleButton };
