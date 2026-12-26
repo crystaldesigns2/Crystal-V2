@@ -4,7 +4,10 @@ Crystal Designs is a Discord-first marketplace bot for **Roblox classic shirts**
 
 ## Features
 
-- Discord slash-command marketplace and product management.
+- Discord slash-command marketplace and product management, including editable and featured listings.
+- Searchable catalogue with newest, featured and price sorting.
+- Personal wishlists with add, remove and list commands.
+- Verified-order product leaderboard.
 - Publish rich product cards into a Discord Forum channel with product image plus **Order** (opens the Roblox catalog listing) and **Verify** (registers the buyer's pending order) buttons.
 - Guild-scoped MongoDB data for products, orders, reviews, settings, analytics and premium grants.
 - Reviews require a verified order; one review per buyer per product.
@@ -48,8 +51,8 @@ For development, set GUILD_IDS to comma-separated server IDs so commands registe
 ## Commands
 
 - /setup reviews_channel, /setup forum_channel
-- /product add, /product list, /product archive
-- /shop, /publish
+- /product add, /product list, /product archive, /product edit, /product feature
+- /shop (search and sorting), /wishlist add/remove/list, /leaderboard, /publish
 - /order submit, /order status, /order manual_verify
 - /review
 - /analytics overview, /analytics product
